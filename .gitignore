@@ -1,0 +1,36 @@
+# Generated binaries and local archives
+/dist/
+/backups/
+/build/
+/out/
+/.gradle/
+*.apk
+*.aab
+*.apks
+*.idsig
+*.class
+*.dex
+*.zip
+*.mp4
+*.log
+*.tmp
+# Local credentials and machine settings
+.env
+.env.*
+local.properties
+keystore.properties
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.dpapi
+*.key
+*.pem
+*.pk8
+*.kdbx
+/Signing/
+/.idea/
+/.vscode/
+*.iml
+Thumbs.db
+.DS_Store

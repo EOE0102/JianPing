@@ -1,0 +1,23 @@
+[
+  {
+    "package": "com.newtv.cboxtv",
+    "source": "res/mipmap-xxxhdpi-v4/ic_launcher.png",
+    "file": "app0.png",
+    "width": 730,
+    "sha256": "41563158fc11af5b020226bd333bbf996cbc27fd8612908081c124e5b2428fc4"
+  },
+  {
+    "package": "com.xiaodianshi.tv.yst",
+    "source": "r/c/uc.png",
+    "file": "app1.png",
+    "width": 1024,
+    "sha256": "2ee17276ef902a9953188b8c7f7fd883487ec73b2b2b5b212d7cb29712e36f49"
+  },
+  {
+    "package": "org.xbmc.kodi",
+    "source": "res/drawable-xxhdpi/ic_launcher.png",
+    "file": "app2.png",
+    "width": 144,
+    "sha256": "bafc94fbb7d6caefd0a790477a4891b646e8a492517a04b3002ffc720c65a122"
+  }
+]
