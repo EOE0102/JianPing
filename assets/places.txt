@@ -1,0 +1,12 @@
+地名数据 © GeoNames，按 CC BY 4.0 许可使用。
+https://www.geonames.org/  https://creativecommons.org/licenses/by/4.0/
+数据下载 https://download.geonames.org/export/dump/
+国内取 CN 的 ADM1 至 ADM3 共 3,329 条，省级条目仅用作目录。
+其余取 cities15000 中非 CN 的 32,199 条。共 35,528 条。
+保留 ID、类型、行政码、代表坐标、时区与部分别名，按层级分组，补充和校订部分中文名。
+国内采用北京时间，地市优先用行政驻地坐标。旧地名与行政沿革可能有遗漏，不能用作行政区划依据。
+源文件 SHA-256
+4ba5f70c6dac0945fcfcf00b183181a7b3c205043e9e7648f14728bb57b86f51  CN.zip
+4acc42e5dceb6354b4dcb726a6fff6bd36ffdcddf0397880f495346c6fd529a3  cities15000.zip
+79f8f59ea01cbb40438bf1856dd6c2ff201f03f8fc72d0530b2646aaf603ef04  countryInfo.txt
+f8f097f17c62ce2d751a235be3cae5ca5d099c5794d8eab3afb0385f08f05813  admin1CodesASCII.txt

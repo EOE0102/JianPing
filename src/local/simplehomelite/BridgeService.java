@@ -125,11 +125,11 @@ public final class BridgeService extends Service {
     private static boolean boot(SharedPreferences p){return p.getBoolean(BOOT,false);}
     private static int delay(SharedPreferences p){return ReturnRule.seconds(p.getInt(DELAY,6));}
 
-    // On this private TV build the owner chose both options. Arm on first opening only.
+    // New installations opt in. Keep previously saved choices during an update.
     static boolean init(Context c){
         SharedPreferences p=prefs(c);
         if(p.getBoolean(INTRO,false))return false;
-        p.edit().putBoolean(INTRO,true).putBoolean(KEY,true).putBoolean(BOOT,true).apply();
+        p.edit().putBoolean(INTRO,true).apply();
         return true;
     }
 

@@ -32,19 +32,20 @@ public final class NavTest {
         Nav n = new Nav();
         for (int fav = 0; fav <= 6; fav++) {
             n.sizes(fav, 24);
-            int count = fav + 6;
+            int count = fav + 5;
             bounds(n, Nav.HOME, count);
             for (int i = 0; i < fav; i++) {
                 step(n, Nav.HOME, count, i, -1, 0, Math.max(0, i - 1));
                 step(n, Nav.HOME, count, i, 1, 0, Math.min(fav - 1, i + 1));
                 step(n, Nav.HOME, count, i, 0, -1, i);
-                step(n, Nav.HOME, count, i, 0, 1, fav + Math.min(i, 4));
+                step(n, Nav.HOME, count, i, 0, 1, fav);
             }
-            for (int col = 0; col < 6; col++) {
+            n.anchor=0;
+            for (int col = 0; col < 5; col++) {
                 int i = fav + col;
                 step(n, Nav.HOME, count, i, -1, 0, Math.max(fav, i - 1));
-                step(n, Nav.HOME, count, i, 1, 0, Math.min(fav + 5, i + 1));
-                step(n, Nav.HOME, count, i, 0, -1, fav == 0 ? i : Math.min(col, fav - 1));
+                step(n, Nav.HOME, count, i, 1, 0, Math.min(fav + 4, i + 1));
+                step(n, Nav.HOME, count, i, 0, -1, fav == 0 ? i : 0);
                 step(n, Nav.HOME, count, i, 0, 1, i);
             }
         }
@@ -87,7 +88,7 @@ public final class NavTest {
         n.sizes(6, 20);
         n.go(Nav.HOME, 10);
         n.sizes(1, 20);
-        expect(n, Nav.HOME, 7, 6);
+        expect(n, Nav.HOME, 6, 5);
         n.go(Nav.ALL, 15);
         n.sizes(1, 7);
         expect(n, Nav.ALL, 7, 6);
@@ -104,6 +105,9 @@ public final class NavTest {
 
     public static void main(String[] args) {
         home();
+        Nav n=new Nav();n.sizes(5,8);n.go(Nav.HOME,4);
+        n.move(0,1);expect(n,Nav.HOME,10,5);
+        n.move(1,0);n.move(0,-1);expect(n,Nav.HOME,10,4);
         for (int apps : new int[] {0, 1, 5, 6, 7, 11, 12, 13, 23, 128}) {
             appList(Nav.ALL, apps);
             appList(Nav.PICK, apps);

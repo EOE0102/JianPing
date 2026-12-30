@@ -7,7 +7,7 @@ final class Weather {
     final int code, cloud;
     final float wind, gust, direction;
     final boolean airport, hasRange;
-    private final String observation;
+    private final String city, observation;
     private final float current;
     private final String[] lines;
 
@@ -18,6 +18,12 @@ final class Weather {
 
     Weather(int code, int cloud, float wind, float gust, float direction,
             float current, float low, float high, String airportObservation) {
+        this(code, cloud, wind, gust, direction, current, low, high, airportObservation, "杭州");
+    }
+
+    Weather(int code, int cloud, float wind, float gust, float direction, float current,
+            float low, float high, String airportObservation, String city) {
+        this.city = city;
         airport = airportObservation != null;
         observation = airportObservation;
         this.current = current;
@@ -37,6 +43,7 @@ final class Weather {
     }
 
     private Weather(Weather currentOnly) {
+        city = currentOnly.city;
         airport = currentOnly.airport;
         observation = currentOnly.observation;
         current = currentOnly.current;
@@ -54,14 +61,14 @@ final class Weather {
 
     private String format(String name, String degrees) {
         if (name.length() == 0 && degrees.length() == 0) return "";
-        return "杭州" + (name.length() == 0 ? "" : "  " + name)
+        return city + (name.length() == 0 ? "" : "  " + name)
                 + (degrees.length() == 0 ? "" : "  " + degrees);
     }
 
     String line(int mode) { return lines[mode >= 0 && mode < lines.length ? mode : 0]; }
 
     Weather withRange(int low, int high) {
-        return new Weather(code, cloud, wind, gust, direction, current, low, high, observation);
+        return new Weather(code, cloud, wind, gust, direction, current, low, high, observation, city);
     }
 
     // Reject the TV's pre-sync factory date and implausible years.
@@ -72,12 +79,18 @@ final class Weather {
     static final class Sample {
         final long measured, fetched, forecastDay;
         final Weather full, currentOnly;
+        private final java.util.TimeZone zone;
 
         Sample(long measured, long fetched, long midnight, Weather full) {
+            this(measured, fetched, midnight, full, java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+        }
+
+        Sample(long measured, long fetched, long midnight, Weather full, java.util.TimeZone zone) {
+            this.zone = zone;
             this.measured = measured;
             this.fetched = fetched;
-            forecastDay = trusted(midnight) && (midnight + 8 * HOUR) % (24 * HOUR) == 0
-                    ? localDay(midnight) : -1;
+            forecastDay = trusted(midnight) && (midnight + zone.getOffset(midnight)) % (24 * HOUR) == 0
+                    ? Place.day(midnight, zone) : -1;
             this.full = full;
             currentOnly = new Weather(full);
         }
@@ -85,7 +98,7 @@ final class Weather {
         Weather at(long now) {
             if (!trusted(now) || !trusted(measured) || !trusted(fetched) || fetched > now
                     || measured > fetched || now - measured >= 2 * HOUR) return EMPTY;
-            return localDay(now) == forecastDay ? full : currentOnly;
+            return Place.day(now, zone) == forecastDay ? full : currentOnly;
         }
     }
 

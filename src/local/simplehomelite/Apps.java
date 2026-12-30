@@ -129,6 +129,17 @@ final class Apps {
         if(pkg!=null)i.setPackage(pkg);
         return i;
     }
+    Item pinned(String pkg){
+        for(String category:CATEGORIES){
+            for(ResolveInfo r:query(main(category,pkg),0)){
+                ActivityInfo a=r==null?null:r.activityInfo;
+                if(!allowed(a)||!pkg.equals(a.packageName))continue;
+                String name=label(r);
+                if(!filtered(a,name,false))return new Item(a,name,category);
+            }
+        }
+        return null;
+    }
     List<Item> list(){
         ArrayList<Item> result=new ArrayList<Item>();
         Set<String> seen=new HashSet<String>();

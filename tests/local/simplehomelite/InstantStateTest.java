@@ -18,7 +18,7 @@ public final class InstantStateTest {
             ok(s.choose(false)==InstantState.WAIT);
         }
         for(int n=0;n<=6;n++){
-            for(int i=0;i<n+6;i++){
+            for(int i=0;i<n+5;i++){
                 InstantState s=start(n);s.nav.go(Nav.HOME,i);
                 ok(!s.paint(3000)&&!s.focus(2000));
                 ok(s.detail().contains("90 毫秒")&&s.detail().contains("38 毫秒"));
@@ -28,7 +28,7 @@ public final class InstantStateTest {
                 else if(i==n+4)ok(action==InstantState.SHARP);
                 else {
                     ok(action==InstantState.CHOSEN);
-                    ok(s.page()==(i==n+5?Nav.DISPLAY:new int[]{Nav.PREFS,Nav.ALL,Nav.EDIT}[i-n]));
+                    ok(s.page()==(new int[]{Nav.ALL,Nav.EDIT,Nav.SETTINGS}[i-n]));
                     ok(s.position()==0&&!s.selected().isEmpty());
                 }
                 ok(s.close());ok(s.due(6150)==InstantState.WAIT);
@@ -50,7 +50,7 @@ public final class InstantStateTest {
         closed.close();closed.hold(23,true);ok(closed.take(6180)==22&&closed.take(6180)==-1);
         ok(s.due(8200)==InstantState.CLOSE);
         s=start(3);ok(s.choose(true)==InstantState.CHOSEN);
-        ok(s.page()==Nav.BRIDGE);ok(s.selected().equals("主页与开机"));
+        ok(s.page()==Nav.SETTINGS);ok(s.selected().equals("简屏设置"));
         s.move(1,0,6100);ok(s.page()==Nav.HOME&&s.position()==1);
         ok(s.due(6150)==InstantState.WAIT);ok(s.due(6430)==InstantState.ENTER);
         s=start(3);ok(s.due(22000)==InstantState.CLOSE);

@@ -4,7 +4,7 @@ package local.simplehomelite;
 final class LakeOptions {
     static final String[] KEYS={"lake_theme","lake_idle","lake_clock_v2","lake_temp","lake_motion"};
     static final String[] LABELS={"主页背景","自动赏景","时钟与天气","气温显示","湖景动效"};
-    static final String[][] NAMES={{"三潭印月","原版山色"},{"关闭","30 秒","1 分钟","3 分钟","5 分钟","10 分钟"},
+    static final String[][] NAMES={{"西湖三景","原版山色"},{"关闭","30 秒","1 分钟","3 分钟","5 分钟","10 分钟"},
         {"同时隐藏","保留 30 秒","保留 1 分钟","保留 5 分钟","始终显示","淡显常驻"},
         {"当前气温","今日最低至最高","当前与今日范围","隐藏气温"},{"流畅 · 自适应","省电 · 轻动","关闭","高帧 · 60 上限"}};
     static final String[] TIPS={"保留旧主题与应用顺序","仅简屏主页空闲时生效","从应用卡片淡出时计时","天气缺失时自动隐藏","操作时暂停，离开时停止"};

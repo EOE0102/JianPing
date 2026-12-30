@@ -12,8 +12,8 @@ final class Shore {
     private final boolean night;
     private final float lightPower;
     Shore(Lake lake){
-        l=lake;night=lake.valid&&!lake.day;
-        lightPower=l.fog?.26f:l.storm?.48f:l.rain||l.snow?.74f:1f;
+        l=lake;night=lake.lamps>0;
+        lightPower=l.lamps*(l.fog?.26f:l.storm?.48f:l.rain||l.snow?.74f:1f)*(l.quiet?.71f:1);
     }
     private int lit(int i,int a){return Lake.tint(LAMP[i%6],(int)(lightPower*a));}
     private static void rect(Lake.Brush g,float x,float top,float w,float h,int c){
@@ -22,8 +22,8 @@ final class Shore {
     void bank(Lake.Brush g){
         Random r=new Random(777);
         if(night){
-            g.fade(H-83,H,0x00ffa65c,0x27ffbd86);
-            g.glow(992,H,145,0x21ffb372);
+            g.fade(H-83,H,0x00ffa65c,lit(0,39));
+            g.glow(992,H,145,lit(0,33));
         }
         // Only two low, distant clusters. No row of towers above the tree line.
         for(int i=0;i<15;i++){
@@ -121,7 +121,22 @@ final class Shore {
             float x=BEACON[i]+wave*(j+2);
             g.stroke(x-2-j,H+u,x+3+j,H+u,1.12f,lit(i,(int)(64+48*wave)));
         }
-        if(l.cover<.52f)for(int i=1;i<15;i++){
+        // Short glimpses through the trees. Deep night has only one car per pass.
+        if(!l.fog&&!l.storm){
+            int cars=l.quiet?1:rich?3:2;
+            for(int i=0;i<cars;i++){
+                float x=((t*(l.quiet?11:28)+i*377)%1610)-165;
+                if(i==1)x=1280-x;
+                if(x<10||x>1260)continue;
+                float slit=(float)Math.sin(.089*x+3*i)+.61f*(float)Math.sin(.21*x);
+                if(slit<.28f)continue;
+                int c=lit(i==1?2:1,(int)(196*Math.min(1,slit-.28f)));
+                g.oval(x,H-7,1.62f,.91f,c);
+                g.oval(x+4,H-7,1.35f,.78f,c);
+                if(rich)g.stroke(x-1,H+3,x+5,H+3,1.1f,Lake.tint(c,(c>>>24)/2));
+            }
+        }
+        if(!l.day&&l.cover<.52f)for(int i=1;i<15;i++){
             float b=.5f+.5f*(float)Math.cos(t*(.7+i*.036)+i*5);
             g.oval(i*271%1229+18,i*173%205+12,.65f+b*.5f,.65f+b*.5f,Lake.tint(0xffd6edff,(int)(172*b)));
         }

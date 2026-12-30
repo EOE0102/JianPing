@@ -6,229 +6,202 @@ import android.os.SystemClock;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.security.GeneralSecurityException;
+import java.util.TimeZone;
 import javax.net.ssl.SSLException;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Process-wide snapshot for both Home windows. No alarm, service or polling worker. */
+/** Selection and both feeds are a single generation, guarded by WeatherFeed.class.
+ * Every change, including A -> B -> A, retires the old workers and their cache keys. */
 final class WeatherFeed {
-    private static volatile Weather.Sample sample;
-    private static volatile WeatherRange range;
-    private static volatile String rangeError = "";
-    private static volatile String error = "";
-    private static volatile boolean busy;
-    private static long nextCheck;
+    private static final class Feed {
+        final Place point;
+        final String key;
+        Weather.Sample sample;
+        boolean busy, restored;
+        long next;
+        long dateDay = Long.MIN_VALUE;
+        String dateLabel, cachedLine;
+        Weather cachedWeather;
+        int cachedMode;
+        String error = "";
 
-    // Only visible pages ask for fresh data. Both preferences and HTTPS run on the worker.
+        Feed(Place point, String key) { this.point = point; this.key = key; }
+        Weather peek(long now) { return sample == null ? Weather.EMPTY : sample.at(now); }
+    }
+
+    private static SharedPreferences store;
+    private static Feed primary, lake;
+
+    static synchronized Place selected(Context context) {
+        if (store == null) {
+            store = context.getApplicationContext().getSharedPreferences("weather_v2", Context.MODE_PRIVATE);
+            // v1.2.2's fixed location was never chosen by the user. Never import its report.
+            try {
+                String saved = store.getString("point", "");
+                if (!saved.isEmpty()) reset(Place.decode(saved));
+            } catch (RuntimeException invalid) {
+                store.edit().clear().apply();
+            }
+        }
+        return primary == null ? null : primary.point;
+    }
+
+    private static void reset(Place point) {
+        primary = point == null ? null : new Feed(point, "city_");
+        lake = point == null || point.hangzhou() ? primary : new Feed(Place.HANGZHOU, "lake_");
+    }
+
+    static synchronized void choose(Context context, Place point) {
+        Place old = selected(context);
+        if (old != null && point != null && old.encode().equals(point.encode())) return;
+        long pause = store.getLong("limited", 0);
+        SharedPreferences.Editor edit = store.edit().clear();
+        if (point != null) edit.putString("point", point.encode());
+        if (pause > 0) edit.putLong("limited", pause);
+        edit.apply();
+        reset(point);
+    }
+
     static synchronized Weather get(Context context, long now) {
-        if (!Weather.trusted(now)) return Weather.EMPTY;
-        long elapsed = SystemClock.elapsedRealtime();
-        if (!busy && elapsed >= nextCheck) {
-            final Context app = context.getApplicationContext();
-            busy = true;
-            nextCheck = elapsed + Weather.HOUR;
-            new Thread("WestLakeWeather") {
-                public void run() {
-                    try {
-                        update(app);
-                    } catch (RuntimeException e) {
-                        error = "天气缓存异常";
-                    } finally {
-                        busy = false;
-                    }
-                }
-            }.start();
+        if (selected(context) == null || !Weather.trusted(now)) return Weather.EMPTY;
+        request(primary);
+        return primary.peek(now);
+    }
+
+    static synchronized Weather scene(Context context, long now, boolean hangzhou) {
+        Weather chosen = get(context, now);
+        if (!hangzhou || primary == null || lake == primary || !Weather.trusted(now)) return chosen;
+        request(lake);
+        return lake.peek(now);
+    }
+
+    static synchronized Weather peek(long now) {
+        return primary == null ? Weather.EMPTY : primary.peek(now);
+    }
+
+    static synchronized String line(Context context, long now, int mode, TimeZone clock) {
+        Place p = selected(context);
+        if (p == null || !Weather.trusted(now)) return "";
+        Weather current = primary.peek(now);
+        String line = current.line(mode);
+        if (line.isEmpty()) line = p.name;
+        long local = Place.day(now, p.tz);
+        if (local == Place.day(now, clock == null ? TimeZone.getDefault() : clock)) return line;
+        if (primary.dateDay != local) {
+            primary.dateDay = local;
+            primary.dateLabel = p.name + "  " + p.date(now, "M月d日");
+            primary.cachedWeather = null;
         }
-        return peek(now);
+        if (primary.cachedWeather != current || primary.cachedMode != mode) {
+            primary.cachedMode = mode;
+            primary.cachedWeather = current;
+            primary.cachedLine = primary.dateLabel + line.substring(p.name.length());
+        }
+        return primary.cachedLine;
     }
 
-    static Weather peek(long now) {
-        Weather.Sample saved = sample;
-        Weather current = saved == null ? Weather.EMPTY : saved.at(now);
-        WeatherRange extra = range;
-        return extra == null ? current : extra.merge(current, now);
-    }
-
-    static String status(Context context, long now) {
+    static synchronized String status(Context context, long now) {
+        Place p = selected(context);
+        if (p == null) return "未设置城市 · 离线";
         if (!Weather.trusted(now)) return "等待电视校时";
-        Weather.Sample saved = sample;
-        String note = busy ? "正在更新" : error;
-        WeatherRange extra = range;
-        String forecast = extra != null && extra.valid(now) ? extra.taf ? "机场预报" : "WMO预报"
-                : "无高低温" + (busy ? "" : rangeError);
-        if (saved == null || saved.at(now) == Weather.EMPTY)
-            return (note.length() > 0 ? note : saved == null ? "等待获取天气" : "天气已过期") + " · " + forecast;
-        long minute = (saved.measured / 60000L + 480) % 1440;
-        String stamp = two(minute / 60) + ":" + two(minute % 60);
-        String source = saved.full.airport ? "萧山机场" : "Open-Meteo";
-        return source + " " + stamp + (saved.at(now).hasRange ? "" : " · " + forecast)
-                + (note.length() == 0 ? "" : " · " + note);
+        Weather w = primary.peek(now);
+        String note = primary.busy ? "正在更新" : primary.error;
+        if (w == Weather.EMPTY) return note.isEmpty() ? "等待获取天气" : note;
+        return "Open-Meteo " + p.date(primary.sample.measured, "HH:mm")
+                + (w.hasRange ? "" : " · 暂无高低温") + (note.isEmpty() ? "" : " · " + note);
     }
 
-    private static String two(long n) { return n < 10 ? "0" + n : Long.toString(n); }
-
-    private static void update(Context app) {
-        SharedPreferences store = app.getSharedPreferences("weather_hangzhou_v1", Context.MODE_PRIVATE);
-        long now = System.currentTimeMillis();
-        if (!Weather.trusted(now)) {
-            synchronized (WeatherFeed.class) { nextCheck = 0; }
-            return;
-        }
-        long fetched = store.getLong("fetched", 0);
-        if (sample == null && fetched > 0 && fetched <= now && now - fetched < 2 * Weather.HOUR) {
-            try {
-                String old = store.getString("data", "");
-                Weather.Sample cached = store.getBoolean("airport", false)
-                        ? WeatherMetar.parse(old, fetched) : parse(old, fetched);
-                if (cached.at(now) != Weather.EMPTY) sample = cached;
-            } catch (JSONException ignored) {
-                // Ignore corrupt cached JSON.
-            } catch (IllegalArgumentException ignored) {
-                // Ignore corrupt cached station reports.
-            }
-        }
-        // Preserve the v1.2.0 attempt timestamp. Its failed calls did not save the reason.
-        String primary = refresh(store, false);
-        if (primary.length() == 0) {
-            error = "";
-        } else {
-            String backup = refresh(store, true);
-            error = "主源" + primary + (backup.length() == 0 ? "" : " · 机场" + backup);
-        }
-        updateRange(store);
-    }
-
-    static WeatherRange parseRange(String payload, boolean taf, long now, Weather base) throws JSONException {
-        if (taf) return WeatherRange.airport(payload, now, base);
-        JSONObject city = new JSONObject(payload).getJSONObject("city");
-        JSONObject forecast = city.getJSONObject("forecast");
-        if (whole(city, "cityId") != 556 || !"Hangzhou".equals(city.opt("cityName"))
-                || !"+0800".equals(city.opt("timeZone")) || !"Local".equals(forecast.opt("timeZone")))
-            throw new JSONException("Unexpected WWIS city");
-        JSONArray days = forecast.getJSONArray("forecastDay");
-        for (int i=0; i<days.length(); i++) {
-            JSONObject day = days.getJSONObject(i);
-            try {
-                return WeatherRange.city(forecast.getString("issueDate"), day.getString("forecastDate"),
-                        Integer.parseInt(day.optString("minTemp")), Integer.parseInt(day.optString("maxTemp")),
-                        now, base);
-            } catch (IllegalArgumentException ignored) { /* Only accept today's valid pair. */ }
-        }
-        throw new JSONException("No temperature pair");
-    }
-
-    private static void updateRange(SharedPreferences store) {
-        long now = System.currentTimeMillis();
-        Weather base = sample == null ? Weather.EMPTY : sample.at(now);
-        if (base.hasRange || !Weather.trusted(now)) return;
-        long saved = store.getLong("rangeTime", 0);
-        if (saved > 0 && saved <= now && Weather.localDay(saved) == Weather.localDay(now)) {
-            try {
-                WeatherRange cached = parseRange(store.getString("rangeText", ""),
-                        store.getBoolean("rangeTaf", false), saved, base);
-                if (cached.valid(now)) {
-                    range = cached;
-                    return;
+    private static void request(final Feed feed) {
+        if (feed.busy || SystemClock.elapsedRealtime() < feed.next) return;
+        feed.busy = true;
+        new Thread("JianPingWeather") {
+            public void run() {
+                try {
+                    update(feed);
+                } catch (Exception e) {
+                    synchronized (WeatherFeed.class) {
+                        if (feed != primary && feed != lake) return;
+                        if (e instanceof WeatherHttps.Limited) {
+                            feed.error = "服务限流，已暂停请求";
+                            limited();
+                        } else if (e instanceof SSLException || e instanceof GeneralSecurityException)
+                            feed.error = "天气安全连接失败";
+                        else if (e instanceof SocketTimeoutException) feed.error = "天气连接超时";
+                        else if (e instanceof IOException) feed.error = "天气服务不可用";
+                        else feed.error = "天气数据无效";
+                        // Retry temporary transport errors after five minutes. A service
+                        // rate limit instead uses the full persisted cooldown.
+                        if (e instanceof IOException && !(e instanceof WeatherHttps.Limited)) {
+                            feed.next = SystemClock.elapsedRealtime() + 300000L;
+                            store.edit().putLong(feed.key + "retry", System.currentTimeMillis() + 300000L).apply();
+                        }
+                    }
+                } finally {
+                    synchronized (WeatherFeed.class) { feed.busy = false; }
                 }
-            } catch (JSONException ignored) {
-            } catch (IllegalArgumentException ignored) {
             }
-        }
-        long last = store.getLong("rangeAttempt", 0);
-        if (last <= now && now - last < Weather.HOUR) {
-            rangeError = store.getString("rangeFailure", "待重试");
-            synchronized (WeatherFeed.class) {
-                nextCheck = Math.min(nextCheck, SystemClock.elapsedRealtime() + Weather.HOUR - (now - last));
-            }
-            return;
-        }
-        if (!store.edit().putLong("rangeAttempt", now).commit()) {
-            rangeError = "缓存异常";
-            return;
-        }
-        String detail = "";
-        for (int i=0; i<2; i++) {
-            boolean taf = i == 1;
-            try {
-                String text = WeatherHttps.range(taf);
-                long received = System.currentTimeMillis();
-                range = parseRange(text, taf, received, base);
-                rangeError = "";
-                store.edit().putLong("rangeTime", received).putString("rangeText", text)
-                        .putBoolean("rangeTaf", taf).remove("rangeFailure").apply();
-                return;
-            } catch (SSLException e) {
-                detail += taf ? "机场TLS" : "WMO握手/";
-            } catch (GeneralSecurityException e) {
-                detail += taf ? "机场证书" : "WMO证书/";
-            } catch (IOException e) {
-                detail += taf ? "机场断连" : "WMO断连/";
-            } catch (JSONException e) {
-                detail += "WMO缺报/";
-            } catch (IllegalArgumentException e) {
-                detail += taf ? "机场缺报" : "WMO缺报/";
-            } catch (RuntimeException e) {
-                detail += taf ? "机场异常" : "WMO异常/";
-            }
-        }
-        rangeError = " " + detail;
-        store.edit().putString("rangeFailure", rangeError).apply();
+        }.start();
     }
 
-    private static final long[] retryAfter = new long[2]; // Only accessed by the single worker.
-
-    private static String refresh(SharedPreferences store, boolean airport) {
-        String key = airport ? "stationAttempt" : "attempt";
-        int index = airport ? 1 : 0;
-        long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
-        if (!Weather.trusted(now)) return "待校时";
-        long attempt = store.getLong(key, 0);
-        long remaining = retryAfter[index] - elapsed;
-        if (now >= attempt) remaining = Math.max(remaining, Weather.HOUR - (now - attempt));
-        if (remaining > 0) {
-            synchronized (WeatherFeed.class) {
-                nextCheck = Math.min(nextCheck, elapsed + remaining);
-            }
-            Weather.Sample saved = sample;
-            if (saved != null && saved.full.airport == airport && saved.fetched >= attempt
-                    && saved.at(now) != Weather.EMPTY) return "";
-            return store.getString(key + "Error", "暂不可用");
-        }
-        // Persist each source independently before starting I/O, even on connection errors.
-        retryAfter[index] = elapsed + Weather.HOUR;
-        if (!store.edit().putLong(key, now).remove(key + "Error").commit()) return "缓存异常";
-        String failure;
-        try {
-            String payload = airport ? WeatherHttps.airport() : WeatherHttps.download();
-            long received = System.currentTimeMillis();
-            Weather.Sample result = airport ? WeatherMetar.parse(payload, received) : parse(payload, received);
-            sample = result;
-            store.edit().putLong("fetched", received).putString("data", payload)
-                    .putBoolean("airport", airport).apply();
-            return "";
-        } catch (SSLException e) {
-            failure = "TLS失败";
-        } catch (GeneralSecurityException e) {
-            failure = "证书异常";
-        } catch (SocketTimeoutException e) {
-            failure = "超时";
-        } catch (IOException e) {
-            failure = "连接失败";
-        } catch (JSONException e) {
-            failure = "数据无效";
-        } catch (IllegalArgumentException e) {
-            failure = "数据无效";
-        } catch (RuntimeException e) {
-            failure = "更新失败";
-        }
-        store.edit().putString(key + "Error", failure).apply();
-        return failure;
+    static synchronized void limited() {
+        if (store != null) store.edit().putLong("limited", System.currentTimeMillis() + 24 * Weather.HOUR).apply();
     }
 
-    static Weather.Sample parse(String payload, long fetched) throws JSONException {
+    static synchronized long paused() {
+        long left = store.getLong("limited", 0) - System.currentTimeMillis();
+        return left > 0 && left <= 24 * Weather.HOUR ? left : 0;
+    }
+
+    private static void update(Feed feed) throws Exception {
+        String key = feed.key;
+        long now = System.currentTimeMillis();
+        Weather.Sample restored = null;
+        if (!feed.restored) {
+            long fetched = store.getLong(key + "time", 0);
+            if (fetched > 0 && fetched <= now && now - fetched < 2 * Weather.HOUR) {
+                try {
+                    restored = parse(store.getString(key + "data", ""), fetched, feed.point);
+                } catch (JSONException invalid) { /* Discard damaged or obsolete cached data. */ }
+            }
+        }
+        synchronized (WeatherFeed.class) {
+            if (feed != primary && feed != lake) return;
+            if (!feed.restored) {
+                feed.restored = true;
+                feed.sample = restored;
+            }
+            long elapsed = SystemClock.elapsedRealtime();
+            long age = now - store.getLong(key + "attempt", 0);
+            long wait = paused();
+            if (wait > 0) feed.error = "服务限流，已暂停请求";
+            long retry = store.getLong(key + "retry", 0);
+            if (retry > 0 && age >= 0) wait = Math.max(wait, Math.min(300000L, retry - now));
+            else if (age >= 0) wait = Math.max(wait, Weather.HOUR - age);
+            if (wait > 0 && restored == null && feed.error.isEmpty()) feed.error = "暂未获取天气，稍后重试";
+            feed.next = elapsed + (wait > 0 ? wait : Weather.HOUR);
+            if (wait > 0 || !Weather.trusted(now)) return;
+            store.edit().remove(key + "retry").putLong(key + "attempt", now).apply();
+        }
+        String payload = WeatherHttps.download(feed.point);
+        long fetched = System.currentTimeMillis();
+        Weather.Sample result = parse(payload, fetched, feed.point);
+        synchronized (WeatherFeed.class) {
+            if (feed != primary && feed != lake) return;
+            feed.sample = result;
+            feed.error = "";
+            store.edit().putLong(key + "time", fetched).putString(key + "data", payload).apply();
+        }
+    }
+
+    static Weather.Sample parse(String payload, long fetched, Place point) throws JSONException {
         JSONObject root = new JSONObject(payload);
-        if (whole(root, "utc_offset_seconds") != 28800 || !"Asia/Shanghai".equals(root.opt("timezone")))
+        double lat = number(root.opt("latitude")), lon = number(root.opt("longitude"));
+        if (!(Math.abs(lat - point.lat) < 1.0 && Math.abs(lon - point.lon) < 1.0))
+            throw new JSONException("Unexpected forecast grid");
+        int offset = whole(root, "utc_offset_seconds");
+        if (offset * 1000L != point.tz.getOffset(fetched))
             throw new JSONException("Unexpected time zone");
         JSONObject c = root.getJSONObject("current");
         JSONObject d = root.optJSONObject("daily");
@@ -242,8 +215,8 @@ final class WeatherFeed {
                 "%".equals(cu.opt("cloud_cover")) ? whole(c, "cloud_cover") : -1,
                 read(c, cu, "wind_speed_10m", "m/s"), read(c, cu, "wind_gusts_10m", "m/s"),
                 read(c, cu, "wind_direction_10m", "°"), read(c, cu, "temperature_2m", "°C"),
-                read(d, du, "temperature_2m_min", "°C"), read(d, du, "temperature_2m_max", "°C"));
-        Weather.Sample data = new Weather.Sample(measured, fetched, midnight, weather);
+                read(d, du, "temperature_2m_min", "°C"), read(d, du, "temperature_2m_max", "°C"), null, point.name);
+        Weather.Sample data = new Weather.Sample(measured, fetched, midnight, weather, point.tz);
         if (data.at(fetched) == Weather.EMPTY || data.at(fetched).line(2).length() == 0)
             throw new JSONException("Incomplete or stale forecast");
         return data;

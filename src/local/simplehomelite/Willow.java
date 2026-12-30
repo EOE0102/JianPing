@@ -24,7 +24,7 @@ final class Willow {
     }
     private static int leafColor(Lake l,float lit){
         int dark=Lake.color(l.ink,0xff142f21,l.day?.74f:.19f);
-        int bright=l.snow?0xffa4b9a9:l.day?0xff9ba943:0xff497073;
+        int bright=l.snow?0xffa4b9a9:l.day?l.season==2?0xffb48c41:l.season==0?0xffa3c765:0xff9ba943:0xff497073;
         return Lake.color(dark,bright,lit*(l.day?.89f:.57f));
     }
     private static void spray(Lake l,Lake.Brush g,Random r,int i){
@@ -41,7 +41,7 @@ final class Willow {
             float a=x+p[2]*(1-f*f*f*f*f)+p[4]*t*t+sway*(float)Math.sin(t*6.283185);
             float b=y+t*fall;
             g.stroke(u,v,a,b,1.22f-.65f*t,stem);
-            if(r.nextFloat()>.10f){
+            if(l.season!=3&&r.nextFloat()>.10f){
                 float dx=side*(2.3f+r.nextFloat()*6f);
                 float dy=8+r.nextFloat()*14;
                 int c=leafColor(l,Math.min(1,lit+r.nextFloat()*.33f));
@@ -71,6 +71,14 @@ final class Willow {
         g.fill(new float[]{86,19,113,6,135,8,171,4,194,8,219,-2,
             234,-1,195,11,161,9,138,14,118,10},bark);
         g.fill(new float[]{131,10,162,18,185,18,217,26,187,21,160,21},bark);
+        if(l.season==3||l.ice||l.snow){
+            int frost=l.classic||l.snow?0xdbf0f8ff:l.ice?0xbdd7eeff:0x78566e72;
+            g.stroke(3,58,17,38,3.2f,frost);
+            g.stroke(17,38,45,28,3.4f,frost);
+            g.stroke(46,28,72,24,3.2f,frost);
+            g.stroke(82,13,97,9,2.8f,frost);
+            g.stroke(134,8,186,7,2.3f,frost);
+        }
         for(int k=0;k<30;k++){
             float x=72+r.nextInt(184),len=8+r.nextFloat()*17;
             float y=x<120?16:x<156?10:x<195?18:x<212?22:-4;
@@ -80,7 +88,7 @@ final class Willow {
                 float a=x+(float)Math.sin(j*.5f)*4;
                 float b=y+len*j/4;
                 g.stroke(u,b-len/4,a,b,.85f,bark);
-                leaf(g,u,b-len/4,(j%2==0?1:-1)*(2+r.nextFloat()*5),5+r.nextFloat()*7,
+                if(l.season!=3)leaf(g,u,b-len/4,(j%2==0?1:-1)*(2+r.nextFloat()*5),5+r.nextFloat()*7,
                      leafColor(l,.1f+r.nextFloat()*.68f));
                 u=a;
             }
@@ -104,6 +112,7 @@ final class Willow {
                 float s=(j%2==1?-1:1)*(4.5f+.9f*(j%3));
                 float shift=bend*q*.35f;
                 g.stroke(a,b,u,v,.88f,stem);
+                if(l.season==3){a=u;b=v;continue;}
                 g.stroke(a,b,a+s+shift,b+14,1.7f,stem);
                 g.stroke((a+u)*.5f,(b+v)*.5f,(a+u)*.5f-s+shift,(b+v)*.5f+10,1.34f,edge);
                 a=u;b=v;

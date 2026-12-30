@@ -1,7 +1,9 @@
 param(
     [string]$Sdk = '',
     [string]$BuildTools = '35.0.0',
-    [string]$Platform = 'android-35'
+    [string]$Platform = 'android-35',
+    [ValidateSet('armeabi-v7a','arm64-v8a','x86','x86_64','universal')]
+    [string]$WeatherAbi = 'armeabi-v7a'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -138,7 +140,22 @@ foreach ($file in @($api19,$resourceJar,$signer,"$bt\lib\d8.jar","$bt\aapt2.exe"
 $build = Join-Path $env:TEMP ('SimpleHomeLite-build-' + [Guid]::NewGuid().ToString('N').Substring(0,12))
 New-Item -Path $build -ItemType Directory | Out-Null
 Write-Output "Build folder: $build"
-foreach ($part in @('src','tests','icons','AndroidManifest.xml')) {
+# Download once, require the pinned digest even for offline rebuilds.
+$dependencyDir = Join-Path $PSScriptRoot 'build\deps'
+$conscrypt = Join-Path $dependencyDir 'conscrypt-android-2.5.3.aar'
+$expected = '551ae4e301c571760d1791e647db6ed1dcb10d34dcae7aa12b67f220f2ce98d1'
+if (-not (Test-Path -LiteralPath $conscrypt -PathType Leaf)) {
+    $download = Join-Path $build 'conscrypt.aar'
+    Invoke-WebRequest -Uri 'https://repo.maven.apache.org/maven2/org/conscrypt/conscrypt-android/2.5.3/conscrypt-android-2.5.3.aar' -OutFile $download
+    if ((Get-FileHash -LiteralPath $download).Hash -ne $expected) { throw 'Unexpected Conscrypt download' }
+    New-Item -ItemType Directory -Force -Path $dependencyDir | Out-Null
+    Copy-Item -LiteralPath $download -Destination $conscrypt
+}
+if ((Get-FileHash -LiteralPath $conscrypt).Hash -ne $expected) { throw 'Unexpected Conscrypt archive' }
+$abis = if ($WeatherAbi -eq 'universal') { @('armeabi-v7a','arm64-v8a','x86','x86_64') } else { @($WeatherAbi) }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::ExtractToDirectory($conscrypt, (Join-Path $build 'tls'))
+foreach ($part in @('src','tests','icons','AndroidManifest.xml','assets','LICENSE')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $part) -Destination $build -Recurse
 }
 Push-Location -LiteralPath $build
@@ -160,10 +177,17 @@ try {
         }
         Copy-Item -LiteralPath $image -Destination $resourceDir
     }
-    $models = @('Shelf.java','Nav.java','Screen.java','HomeState.java','ReturnRule.java','Timing.java','InstantState.java','Lake.java','LakeOptions.java','Sky.java','Weather.java','WeatherMetar.java','WeatherRange.java','Shore.java','Boats.java','FramePace.java','DragonArt.java','MoonMark.java','Willow.java' | ForEach-Object { Join-Path $src $_ })
+    Copy-Item -LiteralPath LICENSE -Destination assets\LICENSE.txt
+    if (-not (Test-Path -LiteralPath 'assets\Conscrypt-NOTICES.txt' -PathType Leaf)) { throw 'Missing TLS notices' }
+    # Plain JVM classes support layout and logic tests without an Android runtime.
+    $models = @(Get-ChildItem -LiteralPath $src -Filter '*.java' -File | Where-Object {
+        $_.Name -ne 'WeatherHttps.java' -and
+        !(Select-String -LiteralPath $_.FullName -Pattern '^import (android|org\.json)\.' -Quiet)
+    } | Sort-Object Name | ForEach-Object FullName)
     $tests = @(Get-ChildItem -Path 'tests\local\simplehomelite\*.java' -File | Sort-Object Name | ForEach-Object FullName)
     Invoke-LiteTool 'javac' (@('-encoding','UTF-8','-d','testclasses') + $models + $tests)
-    foreach ($test in @('NavTest','HomeStateTest','ReturnRuleTest','InstantStateTest','WeatherTest','SkyTest','MoonMarkTest','LakeTest','FrameTest','BoatTest','LakeArt','Preview')) {
+    $checks = @($tests | Where-Object { $_ -like '*Test.java' } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    foreach ($test in ($checks + @('LakeArt','Preview'))) {
         Invoke-LiteTool 'java' @('-Djava.awt.headless=true','-ea','-cp','testclasses',"local.simplehomelite.$test")
     }
 
@@ -176,15 +200,15 @@ try {
     Invoke-LiteTool "$bt\aapt2.exe" @('compile','--dir','res','-o','res.zip')
     Invoke-LiteTool "$bt\aapt2.exe" @('compile','--no-crunch','--dir','pinned','-o','pinned.zip')
     Invoke-LiteTool "$bt\aapt2.exe" @('link','-o','base.apk','-I',$resourceJar,
-        '--manifest','AndroidManifest.xml','--java','generated','res.zip','pinned.zip')
+        '-A','assets','--manifest','AndroidManifest.xml','--java','generated','res.zip','pinned.zip')
     $androidSources = @(Get-ChildItem -Path "$src\*.java",'generated\local\simplehomelite\*.java' -File |
         Where-Object Name -ne 'DragonArt.java' | Sort-Object FullName | ForEach-Object FullName)
     # Only resources may reference newer manifest attributes. Java must compile against KitKat.
     Invoke-LiteTool 'javac' (@('-encoding','UTF-8','-source','8','-target','8','-Xlint:-options',
-        '-bootclasspath',$api19,'-g:none','-d','classes') + $androidSources)
+        '-bootclasspath',$api19,'-classpath','tls\classes.jar','-g:none','-d','classes') + $androidSources)
     Invoke-LiteTool 'jar' @('cf','program.jar','-C','classes','.')
     Invoke-LiteTool 'java' @('-cp',"$bt\lib\d8.jar",'com.android.tools.r8.D8','--release',
-        '--min-api','19','--lib',$api19,'--output','dex','program.jar')
+        '--min-api','19','--lib',$api19,'--output','dex','program.jar','tls\classes.jar')
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::Open((Join-Path $build 'base.apk'), [IO.Compression.ZipArchiveMode]::Update)
@@ -192,6 +216,11 @@ try {
         $entry = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
             $archive, (Join-Path $build 'dex\classes.dex'), 'classes.dex')
         $entry.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+        foreach ($abi in $abis) {
+            $native = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive, (Join-Path $build "tls\jni\$abi\libconscrypt_jni.so"), "lib/$abi/libconscrypt_jni.so")
+            $native.LastWriteTime = $entry.LastWriteTime
+        }
     } finally { $archive.Dispose() }
     Invoke-LiteTool "$bt\zipalign.exe" @('-f','4','base.apk','aligned.apk')
     $info = @(Invoke-LiteTool "$bt\aapt.exe" @('dump','badging','aligned.apk'))

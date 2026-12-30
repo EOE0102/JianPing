@@ -61,6 +61,7 @@ final class InstantState {
     }
     int page(){return target;}
     int position(){return target==Nav.HOME||target==Nav.GALLERY?nav.pos:0;}
+    void editBar(long time){if(active()){lastMove=time;target=Nav.TOOLBAR;}}
     void viewLake(long time){if(active()){lastMove=time;target=Nav.GALLERY;}}
     void move(int dx,int dy,long time){
         if(!active())return;
@@ -70,25 +71,25 @@ final class InstantState {
     }
     int choose(boolean menu){
         if(!active())return WAIT;
-        if(menu){target=Nav.BRIDGE;return CHOSEN;}
-        if(target==Nav.GALLERY)return CHOSEN;
+        if(menu){target=Nav.SETTINGS;return CHOSEN;}
+        if(target==Nav.GALLERY||target==Nav.TOOLBAR)return CHOSEN;
         target=Nav.HOME;
-        int tool=nav.pos-nav.favorites;
-        if(tool<0)return PIN;
-        switch(tool){
-            case 0:target=Nav.PREFS;break;
-            case 1:target=Nav.ALL;break;
-            case 2:target=Nav.EDIT;break;
-            case 3:return SETTINGS;
-            case 4:return SHARP;
-            case 5:target=Nav.DISPLAY;break;
-            default:return WAIT;
+        if(nav.pos<nav.favorites)return PIN;
+        switch(nav.action()){
+            case Toolbar.APPS:target=Nav.ALL;break;
+            case Toolbar.PINS:target=Nav.EDIT;break;
+            case Toolbar.PREFS:target=Nav.SETTINGS;break;
+            case Toolbar.SYSTEM:return SETTINGS;
+            case Toolbar.ORIGINAL:return SHARP;
+            case Toolbar.ATLAS:target=Nav.ATLAS;break;
+            default:target=Nav.TOOLBAR;break;
         }
         return CHOSEN;
     }
     String selected(){
-        if(target==Nav.BRIDGE)return "主页与开机";
-        if(target==Nav.GALLERY)return "三潭印月";
-        return target==Nav.HOME?"":Screen.tools[nav.pos-nav.favorites];
+        if(target==Nav.SETTINGS)return "简屏设置";
+        if(target==Nav.GALLERY)return "赏景";
+        if(target==Nav.TOOLBAR)return "编辑快捷栏";
+        return target==Nav.HOME||nav.action()<0?"":Toolbar.NAMES[nav.action()];
     }
 }

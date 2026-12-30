@@ -23,11 +23,11 @@ public class BoatTest {
             assert x>Boats.dragonX(180001+i);
             assert x==Boats.dragonX(720000+i);
         }
-        for(int code:new int[]{0,3,63,65,72,82,95,99}){
+        for(int code:new int[]{0,3,63,65,73,75,82,95,99}){
             Lake n=new Lake(1767283200000L,new Weather(code,-1,3,6,300,12,5,13),false);
             n.still(new LakeTest.Probe());
-            sample(n,220000,2,1);
+            sample(n,220000,2,code==65||code==75||code==82||code>=95 ? 0 : 1);
         }
-        System.out.println("BoatTest PASS: timing, movement, repeat, off and 8 night conditions, peak "+peak);
+        System.out.println("BoatTest PASS: timing, movement, repeat, off and 9 night conditions, peak "+peak);
     }
 }

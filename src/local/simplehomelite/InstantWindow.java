@@ -8,7 +8,7 @@ import android.graphics.drawable.Drawable;
 import android.os.*;
 import android.view.*;
 import android.widget.Toast;
-import java.util.List;
+
 
 /**
  * A short, labelled and dismissible Home surface on this KitKat TV.
@@ -20,7 +20,7 @@ final class InstantWindow extends CanvasPanel {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final InstantState state;
     private final Apps apps;
-    private boolean attached,readyLogged;
+    private boolean attached,readyLogged,cancelling;
     private volatile boolean disposed;
 
     static boolean unlocked(Context c){
@@ -41,15 +41,17 @@ final class InstantWindow extends CanvasPanel {
         owner=host;state=model;apps=new Apps(host);
         wm=(WindowManager)host.getSystemService(Context.WINDOW_SERVICE);
         screen.instantPanel=true;
+        nav.replace(ToolbarActivity.load(owner,nav.favorites==0));
     }
 
     void show(){
-        loadImages();
+        // The panel covers the display and paints every pixel, including letterbox bars.
+        // Let WindowManager begin focus dispatch before decoding a cold set of images.
         WindowManager.LayoutParams p=new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_PHONE,
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|
-                WindowManager.LayoutParams.FLAG_FULLSCREEN,PixelFormat.TRANSLUCENT);
+                WindowManager.LayoutParams.FLAG_FULLSCREEN,PixelFormat.OPAQUE);
         p.setTitle("简屏 · 即时主页");
         p.gravity=Gravity.TOP|Gravity.LEFT;
         p.windowAnimations=0;
@@ -57,16 +59,19 @@ final class InstantWindow extends CanvasPanel {
         wm.addView(this,p);
         attached=true;
         requestFocus();
+        try{loadImages();}
+        catch(RuntimeException error){close();throw error;}
+        catch(OutOfMemoryError low){close();throw low;}
         plan();
-        for(String pkg:shelf.pins)if(Shelf.featured(pkg)<0){customArt();break;}
+        if(!shelf.pins.isEmpty())customArt();
     }
     private void customArt(){
         new Thread(new Runnable(){public void run(){
             try{
-                List<Apps.Item> list=apps.list();
-                for(final Apps.Item item:list){
+                for(String pkg:shelf.pins){
                     if(disposed)return;
-                    if(Shelf.featured(item.pkg)>=0||!shelf.pins.contains(item.pkg))continue;
+                    final Apps.Item item=apps.pinned(pkg);
+                    if(item==null)continue;
                     final Drawable d=apps.iconFor(item);
                     if(!disposed)main.post(new Runnable(){public void run(){
                         if(disposed)return;
@@ -121,7 +126,7 @@ final class InstantWindow extends CanvasPanel {
     }
     private final Runnable check=new Runnable(){public void run(){
         if(disposed)return;
-        if(!owner.canShow()||!unlocked(owner)){close();return;}
+        if(cancelling||!owner.canShow()||!unlocked(owner)){close();return;}
         switch(state.due(now())){
             case InstantState.FALLBACK:
                 close();
@@ -178,6 +183,11 @@ final class InstantWindow extends CanvasPanel {
         }
     }
     @Override void pressed(){choose(false);}
+    @Override void editBar(){
+        state.editBar(now());
+        screen.status="正在切换到快捷栏编辑";
+        invalidate();plan();
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         final int k=e.getKeyCode();
         boolean down=e.getAction()==KeyEvent.ACTION_DOWN;
@@ -196,7 +206,8 @@ final class InstantWindow extends CanvasPanel {
         }
         switch(k){
             case KeyEvent.KEYCODE_BACK:case KeyEvent.KEYCODE_ESCAPE:
-                if(e.getAction()==KeyEvent.ACTION_UP&&!e.isCanceled())close();
+                if(first){cancelling=true;main.removeCallbacks(check);main.postDelayed(check,1500);}
+                if(e.getAction()==KeyEvent.ACTION_UP)close();
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 if(first)choose(false);return true;
@@ -205,9 +216,17 @@ final class InstantWindow extends CanvasPanel {
             case KeyEvent.KEYCODE_DPAD_LEFT:case KeyEvent.KEYCODE_DPAD_RIGHT:
             case KeyEvent.KEYCODE_DPAD_UP:case KeyEvent.KEYCODE_DPAD_DOWN:
                 if(down&&state.active()){
-                    if(k==KeyEvent.KEYCODE_DPAD_UP&&nav.pos<nav.favorites){
+                    if(k==KeyEvent.KEYCODE_DPAD_DOWN){
                         if(first){
-                            state.viewLake(now());screen.status="已选择「三潭印月」 · 正在切换到赏景";
+                            state.move(0,0,now());
+                            screen.status="";
+                            revealBar();plan();
+                        }
+                        return true;
+                    }
+                    if(k==KeyEvent.KEYCODE_DPAD_UP&&(nav.pos<nav.favorites||nav.favorites==0)){
+                        if(first){
+                            state.viewLake(now());screen.status="已选择「"+Choices.SCENES[screen.sceneId]+"」 · 正在切换到赏景";
                             invalidate();plan();
                         }
                         return true;

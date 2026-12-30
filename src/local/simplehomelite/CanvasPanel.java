@@ -7,7 +7,7 @@ import android.view.*;
 import java.util.Arrays;
 
 /** Identical geometry and artwork for both surfaces. */
-abstract class CanvasPanel extends View implements Screen.Ink {
+abstract class CanvasPanel extends View implements Screen.Ink,Screen.Outline {
     final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG|Paint.FILTER_BITMAP_FLAG);
     final RectF rect=new RectF();
     private final Path litMoon=new Path();
@@ -44,6 +44,13 @@ abstract class CanvasPanel extends View implements Screen.Ink {
         setFocusable(true);setFocusableInTouchMode(true);
     }
     abstract void pressed();
+    abstract void editBar();
+    // A calendar check happens on opening, never per frame. Keep an expanded strip
+    // stable so a midnight change cannot move another action under the OK key.
+    final void revealBar(){
+        if(nav.reveal(nav.inBar()?nav.strip:ToolbarActivity.load(getContext(),true)))editBar();
+        invalidate();
+    }
     abstract void painted();
     // No View, Activity or Context held by the cache. Bitmaps are shared read-only
     // across the temporary window and the regular screen, on the UI thread.
@@ -56,8 +63,8 @@ abstract class CanvasPanel extends View implements Screen.Ink {
         parked=new java.lang.ref.SoftReference<Bitmap[]>(new Bitmap[]{scene,tiles[0],tiles[1],tiles[2]});
         scene=null;Arrays.fill(tiles,null);
     }
-    final void loadImages(){
-        lake.prepare();
+    final void loadImages(){lake.prepare();decodeArt();}
+    private void decodeArt(){
         if(scene!=null)return;
         oldTheme=!screen.options.lake();
         Bitmap[] previous=parked==null||parkedOld!=oldTheme?null:parked.get();
@@ -86,7 +93,7 @@ abstract class CanvasPanel extends View implements Screen.Ink {
             parked=new java.lang.ref.SoftReference<Bitmap[]>(new Bitmap[]{scene,tiles[0],tiles[1],tiles[2]});
         }catch(OutOfMemoryError ignored){}
     }
-    final void background(){scene=null;loadImages();}
+    final void background(){scene=null;decodeArt();}
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);if(lake!=null)lake.visibility();
     }
@@ -108,22 +115,27 @@ abstract class CanvasPanel extends View implements Screen.Ink {
         painted();
     }
     private int fade(int col,int a){return a>=255?col:(col&0xffffff)|(((col>>>24)*a/255)<<24);}
+    private int inkAlpha(){return screen.drawingClock?screen.clockAlpha:screen.alpha;}
+    public void strokeBox(int x,int y,int w,int h,int r,int col,int stroke){
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(stroke);
+        box(x,y,w,h,r,col);paint.setStyle(Paint.Style.FILL);
+    }
     public void box(int x,int y,int w,int h,int r,int color){
-        paint.setColor(fade(color,screen.alpha));rect.set(x,y,x+w,y+h);c.drawRoundRect(rect,r,r,paint);
+        paint.setColor(fade(color,inkAlpha()));rect.set(x,y,x+w,y+h);c.drawRoundRect(rect,r,r,paint);
     }
     public void line(int x,int y,int x2,int y2,int thickness,int col){
-        paint.setStrokeWidth(thickness);paint.setStrokeCap(Paint.Cap.ROUND);paint.setColor(col);
+        paint.setStrokeWidth(thickness);paint.setStrokeCap(Paint.Cap.ROUND);paint.setColor(fade(col,inkAlpha()));
         c.drawLine(x,y,x2,y2,paint);
     }
     private void font(int z,boolean heavy){paint.setTextSize(z);paint.setFakeBoldText(heavy);}
     public float width(String s,int z,boolean bold){font(z,bold);return paint.measureText(s);}
     public void text(String s,int x,int y,int z,int color,boolean bold){
-        int alpha=(nav.page==Nav.HOME||nav.page==Nav.GALLERY)&&x<590&&y<=184?screen.clockAlpha:screen.alpha;
+        int alpha=inkAlpha();
         font(z,bold);paint.setColor(fade(color,alpha));c.drawText(s,x,y,paint);
     }
     public void icon(String pkg,int x,int y,int side){
         int index=Shelf.featured(pkg);
-        if(index>=0 && tiles[index]!=null){
+        if(index>=0 && tiles[index]!=null&&icons.get(pkg)==null){
             paint.setColor(fade(Screen.WHITE,screen.alpha));rect.set(x,y,x+side,y+side);c.drawBitmap(tiles[index],null,rect,paint);return;
         }
         Drawable src=icons.get(pkg);
@@ -148,23 +160,31 @@ abstract class CanvasPanel extends View implements Screen.Ink {
                 boolean ed=nav.page==Nav.EDIT;
                 int n=ed?6:nav.favorites;
                 for(int j=0;j<n;j++){
-                    int left=Screen.startX(n)+j*Screen.step(n);
-                    int top=ed?229:screen.options.lake()?329:296;
-                    if(x>=left&&x<left+Screen.span(n)&&y>=top&&y<top+192)i=j;
+                    int left=ed?106+j*182:screen.startX(n)+j*screen.step(n);
+                    int top=ed?230:screen.cardTop()-5;
+                    if(x>=left&&x<left+(ed?158:screen.span(n))&&y>=top&&y<top+(ed?190:screen.cardH()+5))i=j;
                 }
-                if(!ed&&y>=535&&y<=684&&x>=111&&x<1176){
-                    if(nav.pos<n){nav.pos=n;invalidate();return true;}
-                    if(y<625)i=n+(int)((x-109)/177);
-                }break;
+                if(!ed&&y>=595&&y<=674&&x>=72&&x<1208){
+                    if(!nav.inBar()){revealBar();return true;}
+                    int column=nav.strip.hit(x);
+                    if(column>=0)i=n+column;
+                }else if(!ed&&nav.inBar()&&y>674&&x>440&&x<840){editBar();return true;}
+                break;
             }
             case Nav.ALL:case Nav.PICK:
                 if(x>88&&x<1192&&y>=190&&y<604)i=nav.start()+(int)((y-190)/69);
                 break;
             case Nav.BRIDGE:if(x>88&&x<1192&&y>=232&&y<616)i=(int)((y-232)/64);break;
             case Nav.PREFS:if(x>88&&x<1192&&y>=246&&y<616)i=(int)((y-246)/74);break;
-            case Nav.DISPLAY:if(x>88&&x<1192&&y>=202&&y<582)i=(int)((y-202)/76);break;
+            case Nav.SETTINGS:if(x>763&&x<1232&&y>=116&&y<561)i=(int)((y-116)/89);break;
+            case Nav.DISPLAY:
+                if(x>763&&x<1232&&y>=109&&y<578){
+                    i=screen.firstRow()+(int)((y-109)/67);
+                    if(screen.choices.dirty()&&i!=nav.pos)return true;
+                }
+                break;
             case Nav.GALLERY:lake.guide();return true;
-            case Nav.CONFIRM:if(y>=469&&y<546&&x>=330&&x<950)i=(x<640)?0:1;break;
+            case Nav.EXIT:case Nav.CONFIRM:if(y>=469&&y<546&&x>=330&&x<950)i=(x<640)?0:1;break;
         }
         if(i>=0&&i<nav.count()){nav.pos=i;pressed();}
         return true;

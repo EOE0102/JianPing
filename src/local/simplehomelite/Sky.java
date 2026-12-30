@@ -1,7 +1,7 @@
 package local.simplehomelite;
 
 /**
- * Hangzhou sky at a Unix instant. Call when the minute changes, never per particle.
+ * Local sky at a Unix instant. Call when the minute changes, never per particle.
  * Azimuth increases clockwise from north. Altitude is the geometric angle to the
  * centre of the disc, with lunar parallax. The visible upper edge crosses a flat
  * horizon near -50 arcminutes (USNO standard refraction + mean semidiameter).
@@ -9,28 +9,32 @@ package local.simplehomelite;
 final class Sky {
     static final double HORIZON = -50.0 / 60.0;
     private static final double RAD = Math.PI / 180.0;
-    private static final double LAT = 30.25 * RAD;
-    private static final double LON = 120.15;
-    private static final double SIN_LAT = Math.sin(LAT), COS_LAT = Math.cos(LAT);
 
     final double sunAlt, moonAlt, sunAz, moonAz;
     // Ecliptic elongation in turns: new, first quarter, full, last quarter.
     final double phase;
 
     static Sky at(long epochMillis) {
-        return new Sky(epochMillis);
+        return at(epochMillis,30.25,120.15);
+    }
+
+    static Sky at(long epochMillis, double latitude, double longitude) {
+        if (!(Math.abs(latitude)<=90 && Math.abs(longitude)<=180))
+            return at(epochMillis);
+        return new Sky(epochMillis,latitude,longitude);
     }
 
     private static double wrap(double degrees) {
         return degrees - Math.floor(degrees / 360.0) * 360.0;
     }
 
-    private Sky(long millis) {
+    private Sky(long millis, double latitude, double longitude) {
+        double sinLat=Math.sin(latitude*RAD), cosLat=Math.cos(latitude*RAD);
         // Days since J2000. UTC drives Earth's rotation, independently of the
         // TV's time zone. Approximate TT for the orbit terms in this century.
         double days = millis / 86400000.0 - 10957.5;
         double t = (days + 69.0 / 86400.0) / 36525.0;
-        double theta = wrap(280.4606184 + 360.9856473663 * days + LON) * RAD;
+        double theta = wrap(280.4606184 + 360.9856473663 * days + longitude) * RAD;
         double tilt = (23.43929 - 0.013004 * t) * RAD;
         double st = Math.sin(theta), ct = Math.cos(theta);
         double se = Math.sin(tilt), ce = Math.cos(tilt);
@@ -70,8 +74,8 @@ final class Sky {
             double z = se * y0 + ce * sb;
             double east = ct * y - st * x;
             double equator = ct * x + st * y;
-            double north = COS_LAT * z - SIN_LAT * equator;
-            double up = SIN_LAT * z + COS_LAT * equator;
+            double north = cosLat * z - sinLat * equator;
+            double up = sinLat * z + cosLat * equator;
             // Move from Earth's centre to the surface. Solar parallax is negligible.
             if (body == 1) up -= 6371.0 / distanceKm;
             double alt = Math.atan2(up, Math.sqrt(north*north + east*east)) / RAD;

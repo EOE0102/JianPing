@@ -16,46 +16,40 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 
-/** Fixed Hangzhou forecast, no redirects, credentials, identifiers or device location. */
+/** Open-Meteo only. No redirects, credentials, identifiers or device location. */
 final class WeatherHttps {
-    private static final String ENDPOINT =
-            "https://api.open-meteo.com/v1/forecast?latitude=30.25&longitude=120.15"
-            + "&timezone=Asia%2FShanghai&wind_speed_unit=ms&temperature_unit=celsius"
-            + "&forecast_days=1&timeformat=unixtime"
-            + "&current=temperature_2m,weather_code,cloud_cover,wind_speed_10m,"
-            + "wind_direction_10m,wind_gusts_10m&daily=temperature_2m_min,temperature_2m_max";
-
-    private static final String AIRPORT =
-            "https://tgftp.nws.noaa.gov/data/observations/metar/stations/ZSHC.TXT";
-
-    static String download() throws IOException, GeneralSecurityException {
-        return get(ENDPOINT, ISRG_X1, "application/json", 16384);
+    static final class Limited extends IOException {
+        private static final long serialVersionUID = 1L;
     }
 
-    static String airport() throws IOException, GeneralSecurityException {
-        return get(AIRPORT, GODADDY_G2, "text/plain", 2048);
+    static String download(Place point) throws IOException, GeneralSecurityException {
+        return get("https://api.open-meteo.com/v1/forecast?latitude=" + point.lat
+                + "&longitude=" + point.lon + "&timezone=" + java.net.URLEncoder.encode(point.zone, "UTF-8")
+                + "&wind_speed_unit=ms&temperature_unit=celsius&forecast_days=1&timeformat=unixtime"
+                + "&current=temperature_2m,weather_code,cloud_cover,wind_speed_10m,"
+                + "wind_direction_10m,wind_gusts_10m&daily=temperature_2m_min,temperature_2m_max", 16384);
     }
 
-    static String range(boolean taf) throws IOException, GeneralSecurityException {
-        return taf ? get("https://tgftp.nws.noaa.gov/data/forecasts/taf/stations/ZSHC.TXT",
-                GODADDY_G2, "text/plain", 4096)
-                : get("https://worldweather.wmo.int/en/json/556_en.json",
-                        GODADDY_G2, "application/json", 32768);
+    static String search(String term) throws IOException, GeneralSecurityException {
+        return get("https://geocoding-api.open-meteo.com/v1/search?language=zh&count=15&name="
+                + java.net.URLEncoder.encode(term, "UTF-8"), 65536);
     }
 
-    private static String get(String endpoint, String root, String mime, int limit)
+    private static String get(String endpoint, int limit)
             throws IOException, GeneralSecurityException {
         HttpsURLConnection conn = (HttpsURLConnection) new URL(endpoint).openConnection();
         try {
             // One connection only. Leave the platform's hostname verifier untouched.
-            conn.setSSLSocketFactory(new Tls12(root));
+            conn.setSSLSocketFactory(new Tls12(ISRG_X1));
             conn.setConnectTimeout(7000);
             conn.setReadTimeout(7000);
             conn.setInstanceFollowRedirects(false);
             conn.setUseCaches(false);
-            conn.setRequestProperty("Accept", mime);
-            conn.setRequestProperty("User-Agent", "SimpleHomeLite/WestLake");
-            if (conn.getResponseCode() != 200) throw new IOException("Weather HTTP error");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "JianPing/Weather");
+            int status = conn.getResponseCode();
+            if (status == 429) throw new Limited();
+            if (status != 200) throw new IOException("Weather HTTP error");
             InputStream stream = conn.getInputStream();
             try {
                 ByteArrayOutputStream out = new ByteArrayOutputStream(1024);
@@ -84,7 +78,15 @@ final class WeatherHttps {
                     .generateCertificate(new ByteArrayInputStream(root.getBytes("US-ASCII"))));
             TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
             factory.init(roots);
-            SSLContext ssl = SSLContext.getInstance("TLSv1.2");
+            // Use a provider only for these sockets. Never replace system providers.
+            SSLContext ssl;
+            try {
+                ssl = android.os.Build.VERSION.SDK_INT < 21
+                        ? SSLContext.getInstance("TLSv1.2", org.conscrypt.Conscrypt.newProvider())
+                        : SSLContext.getInstance("TLSv1.2");
+            } catch (LinkageError unavailable) {
+                throw new GeneralSecurityException("TLS provider unavailable", unavailable);
+            }
             ssl.init(null, factory.getTrustManagers(), null);
             delegate = ssl.getSocketFactory();
         }
@@ -113,33 +115,6 @@ final class WeatherHttps {
             return configure(delegate.createSocket(host, port, local, localPort));
         }
     }
-
-    // Go Daddy Root Certificate Authority - G2, from JDK cacerts. NOAA connection only.
-    // SHA-256 45140B3247EB9CC8C5B4F0D7B53091F73292089E6E5A63E2749DD3ACA9198EDA
-    private static final String GODADDY_G2 =
-            "-----BEGIN CERTIFICATE-----\n" +
-            "MIIDxTCCAq2gAwIBAgIBADANBgkqhkiG9w0BAQsFADCBgzELMAkGA1UEBhMCVVMx\n" +
-            "EDAOBgNVBAgTB0FyaXpvbmExEzARBgNVBAcTClNjb3R0c2RhbGUxGjAYBgNVBAoT\n" +
-            "EUdvRGFkZHkuY29tLCBJbmMuMTEwLwYDVQQDEyhHbyBEYWRkeSBSb290IENlcnRp\n" +
-            "ZmljYXRlIEF1dGhvcml0eSAtIEcyMB4XDTA5MDkwMTAwMDAwMFoXDTM3MTIzMTIz\n" +
-            "NTk1OVowgYMxCzAJBgNVBAYTAlVTMRAwDgYDVQQIEwdBcml6b25hMRMwEQYDVQQH\n" +
-            "EwpTY290dHNkYWxlMRowGAYDVQQKExFHb0RhZGR5LmNvbSwgSW5jLjExMC8GA1UE\n" +
-            "AxMoR28gRGFkZHkgUm9vdCBDZXJ0aWZpY2F0ZSBBdXRob3JpdHkgLSBHMjCCASIw\n" +
-            "DQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAL9xYgjx+lk09xvJGKP3gElY6SKD\n" +
-            "E6bFIEMBO4Tx5oVJnyfq9oQbTqC023CYxzIBsQU+B07u9PpPL1kwIuerGVZr4oAH\n" +
-            "/PMWdYA5UXvl+TW2dE6pjYIT5LY/qQOD+qK+ihVqf94Lw7YZFAXK6sOoBJQ7Rnwy\n" +
-            "DfMAZiLIjWltNowRGLfTshxgtDj6AozO091GB94KPutdfMh8+7ArU6SSYmlRJQVh\n" +
-            "GkSBjCypQ5Yj36w6gZoOKcUcqeldHraenjAKOc7xiID7S13MMuyFYkMlNAJWJwGR\n" +
-            "tDtwKj9useiciAF9n9T521NtYJ2/LOdYq7hfRvzOxBsDPAnrSTFcaUaz4EcCAwEA\n" +
-            "AaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYE\n" +
-            "FDqahQcQZyi27/a9BUFuIMGU2g/eMA0GCSqGSIb3DQEBCwUAA4IBAQCZ21151fmX\n" +
-            "WWcDYfF+OwYxdS2hII5PZYe096acvNjpL9DbWu7PdIxztDhC2gV7+AJ1uP2lsdeu\n" +
-            "9tfeE8tTEH6KRtGX+rcuKxGrkLAngPnon1rpN5+r5N9ss4UXnT3ZJE95kTXWXwTr\n" +
-            "gIOrmgIttRD02JDHBHNA7XIloKmf7J6raBKZV8aPEjoJpL1E/QYVN8Gb5DKj7Tjo\n" +
-            "2GTzLH4U/ALqn83/B2gX2yKQOC16jdFU8WnjXzPKej17CuPKf1855eJ1usV2GDPO\n" +
-            "LPAvTK33sefOT6jEm0pUBsV/fdUID+Ic/n4XuKxe9tQWskMJDE32p2u0mYRlynqI\n" +
-            "4uJEvlz36hz1\n" +
-            "-----END CERTIFICATE-----\n";
 
     // Public CA from JDK cacerts. https://letsencrypt.org/certificates/
     // SHA-256 96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6

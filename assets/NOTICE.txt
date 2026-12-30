@@ -1,0 +1,17 @@
+简屏 · 1.3.0
+Copyright (c) 2026 EOE0102
+原创部分使用 MIT + No Capture License 1.1，许可全文随附于 LICENSE.txt。官方版免费、无广告。符合许可条件的第三方可以修改、分发和商用。第三方内容独立授权。
+
+地名数据   GeoNames
+https://www.geonames.org/
+CC BY 4.0   https://creativecommons.org/licenses/by/4.0/
+离线地名经过筛选、中文整理、分级和压缩。不同版本和语言可能使用不同地名。
+
+天气与联网地名检索   Open-Meteo
+https://open-meteo.com/    https://open-meteo.com/en/terms
+CC BY 4.0   https://creativecommons.org/licenses/by/4.0/
+温度取整、天气中文说明、场景渲染。免费托管接口限非商业用途并受用量限制。商业发行者需另行处理服务授权。
+
+本机只保存所选天气地点，无需定位。联网检索会向服务商发送提交的搜索词。确认地点后，查询天气会发送该地坐标等参数，服务商可见网络连接的 IP 地址。选用杭州实况时还会请求杭州天气。清除地点可停止后续查询。
+
+应用名称、图标和商标的权利归各自权利人所有。简屏与这些应用及电视厂商没有隶属关系。

@@ -35,7 +35,8 @@ public final class Home extends Activity {
     private final Map<String,Apps.Item> byId=new HashMap<String,Apps.Item>();
     private final android.util.LruCache<String,Drawable> icons=new android.util.LruCache<String,Drawable>(12);
     private final Set<String> attempted=new HashSet<String>();
-    private int galleryFocus;
+    private int galleryFocus,settingsReturn;
+
     private final BroadcastReceiver power=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(resumed)panel.lake.power(Intent.ACTION_SCREEN_ON.equals(i.getAction()));
@@ -88,6 +89,23 @@ public final class Home extends Activity {
             }});
         }},"Lite-list").start();
     }
+    private final Runnable loadPinned=new Runnable(){public void run(){
+        if(closed||!resumed||nav.page!=Nav.HOME||screen.listed||screen.loading)return;
+        final int id=scanId;
+        final ArrayList<String> keys=new ArrayList<String>(shelf.pins);
+        if(keys.isEmpty())return;
+        new Thread(new Runnable(){public void run(){
+            for(final String key:keys){
+                if(closed)return;
+                try{
+                    final Drawable image=apps.iconFor(apps.pinned(key));
+                    if(image!=null&&!closed)runOnUiThread(new Runnable(){public void run(){
+                        if(!closed&&id==scanId){icons.put(key,image);panel.invalidate();}
+                    }});
+                }catch(RuntimeException ignored){}catch(OutOfMemoryError ignored){return;}
+            }
+        }},"Lite-stock").start();
+    }};
     private final Runnable loadIcons=new Runnable(){public void run(){
         if(closed||!resumed||!screen.listed||screen.checking)return;
         java.util.List<String> targets=shelf.pins;
@@ -98,7 +116,7 @@ public final class Home extends Activity {
             targets=shelf.keys.subList(lo,hi);
         }else if(nav.page!=Nav.HOME&&nav.page!=Nav.EDIT)return;
         final java.util.List<Apps.Item> batch=new ArrayList<Apps.Item>();
-        for(String name:targets)if(Shelf.featured(name)<0&&byId.containsKey(name)&&
+        for(String name:targets)if(byId.containsKey(name)&&
                 icons.get(name)==null&&attempted.add(name))batch.add(byId.get(name));
         if(batch.isEmpty())return;
         final int id=scanId;
@@ -131,25 +149,51 @@ public final class Home extends Activity {
         BridgeService.pageArrived(timing);
         enterRequestedPage();
     }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=ToolbarActivity.REQUEST||screen==null)return;
+        reloadBar();
+        if(result==RESULT_FIRST_USER){
+            if(nav.page==Nav.HOME)openSettings();
+            else go(Nav.SETTINGS,0);
+        }
+        panel.invalidate();
+    }
+    private void reloadBar(){
+        Toolbar.Strip old=nav.strip;
+        boolean fromStrip=nav.page!=Nav.HOME&&(settingsReturn>=nav.favorites||galleryFocus>=nav.favorites);
+        nav.replace(ToolbarActivity.load(this,nav.favorites==0||nav.inBar()||fromStrip));
+        settingsReturn=nav.remap(old,settingsReturn);
+        galleryFocus=nav.remap(old,galleryFocus);
+    }
     private void enterRequestedPage(){
-        if(timing!=null&&timing.instant&&timing.page==Nav.GALLERY)gallery(timing.position);
+        if(timing!=null&&timing.transfer!=null)nav.strip=timing.transfer.nav.strip;
+        else reloadBar();
+        nav.anchor=timing!=null&&timing.transfer!=null?timing.transfer.nav.anchor:0;
+        settingsReturn=timing!=null&&timing.transfer!=null?timing.transfer.nav.pos:0;
+        screen.homeFocus=settingsReturn<nav.favorites?settingsReturn:nav.anchor;
+        if(timing!=null&&timing.instant&&(timing.page==Nav.ATLAS||timing.page==Nav.TOOLBAR))
+            go(Nav.HOME,settingsReturn);
+        else if(timing!=null&&timing.instant&&timing.page==Nav.GALLERY)gallery(timing.position);
         else if(timing!=null&&timing.instant)go(timing.page,timing.position);
         else go(Nav.HOME,0);
     }
     @Override protected void onResume(){
         super.onResume();panel.loadImages();resumed=true;
+        if(timing==null||timing.transfer==null)reloadBar();
         IntentFilter signals=new IntentFilter(Intent.ACTION_SCREEN_ON);
         signals.addAction(Intent.ACTION_SCREEN_OFF);registerReceiver(power,signals);
         panel.lake.start(true);
         if(!BridgeService.ensure(this))message("主页监听未能启动，请在「主页与开机」中重试。");
         else if(announceInstant)message("即时主页已开启。按 Home 后可直接选应用，按返回关闭浮窗。菜单键可调整。");
-        else if(intro)message("已开启主页键和开机自动打开。按菜单键可调整或关闭。");
+        else if(intro)message("按菜单键设置天气、外观与主页键。按上键进入赏景。");
         intro=false;announceInstant=false;
         BridgeService.resumed(timing);
         syncBridge();
         if(nav.page==Nav.PREFS)detect();
         if(screen.checking)scan();
         else if(nav.page==Nav.ALL||nav.page==Nav.PICK||customPins())load();
+        else if(nav.page==Nav.HOME)panel.postDelayed(loadPinned,650);
         queueIcons();
     }
     @Override public void onUserInteraction(){
@@ -159,8 +203,9 @@ public final class Home extends Activity {
     @Override protected void onPause(){
         if(!interacted)BridgeService.leaving(this,timing);
         timing=null;
+        if(screen.choices.dirty())panel.lake.revert();
         resumed=false;panel.lake.start(false);unregisterReceiver(power);
-        panel.removeCallbacks(updateBridge);panel.removeCallbacks(loadIcons);super.onPause();
+        panel.removeCallbacks(updateBridge);panel.removeCallbacks(loadIcons);panel.removeCallbacks(loadPinned);super.onPause();
     }
     @Override protected void onStop(){
         super.onStop();
@@ -194,6 +239,8 @@ public final class Home extends Activity {
     }
     private void go(int page,int pos){
         panel.removeCallbacks(clear);screen.status="";screen.checking=false;
+        if(screen.choices.dirty())panel.lake.revert();
+        screen.lastSaved="";
         size();nav.go(page,pos);
         panel.lake.change();
         if(page==Nav.BRIDGE||page==Nav.PREFS)syncBridge();
@@ -202,7 +249,9 @@ public final class Home extends Activity {
         queueIcons();panel.invalidate();
     }
     private void launch(String pkg){
-        if(!apps.launchPackage(this,pkg))message("未找到可用入口。按下方向键，在「编辑常用」中重新选择。");
+        if(!apps.launchPackage(this,pkg))message(nav.strip.column(Toolbar.PINS)<0?
+            "未找到应用。请在「桌面外观 → 快捷栏」显示「编辑常用」后重新选择。":
+            "未找到可用入口。按下方向键，在「编辑常用」中重新选择。");
     }
     private void action(){
         int p=nav.pos;
@@ -211,15 +260,28 @@ public final class Home extends Activity {
         switch(nav.page){
             case Nav.HOME:
                 if(p<nav.favorites){launch(shelf.pins.get(p));break;}
-                switch(p-nav.favorites){
-                    case 0:go(Nav.PREFS,0);break;
-                    case 1:go(Nav.ALL,0);break;
-                    case 2:go(Nav.EDIT,0);break;
-                    case 3:if(!apps.settings(this))message("电视设置未打开，可试遥控器菜单键。");break;
-                    case 4:if(!apps.sharp(this)&&!apps.myApps(this))message("未找到夏普桌面。请通过电视设置进入「我的应用」。");break;
-                    case 5:go(Nav.DISPLAY,0);break;
+                switch(nav.action()){
+                    case Toolbar.APPS:go(Nav.ALL,0);break;
+                    case Toolbar.PINS:go(Nav.EDIT,0);break;
+                    case Toolbar.PREFS:openSettings();break;
+                    case Toolbar.SYSTEM:if(!apps.settings(this))message("电视设置未打开，请使用电视遥控器设置键。");break;
+                    case Toolbar.ORIGINAL:openOriginal();break;
+                    case Toolbar.ATLAS:FestivalUI.openAtlas(this);break;
+                    default:ToolbarActivity.open(this);break;
                 }break;
-            case Nav.DISPLAY:panel.lake.adjust(1);break;
+            case Nav.SETTINGS:
+                if(p<3){
+                    screen.choices.setGroup(p);nav.displayCount=screen.choices.count;
+                    go(Nav.DISPLAY,0);
+                }else go(p==3?Nav.BRIDGE:Nav.PREFS,0);
+                break;
+            case Nav.DISPLAY:
+                if(screen.choices.row(p)==Choices.BAR)ToolbarActivity.open(this);
+                else if(screen.choices.row(p)==Choices.CELEBRATE)startActivity(new Intent(this,FestivalUI.class));
+                else if(screen.choices.row(p)==Choices.CITY)startActivity(new Intent(this,CityActivity.class));
+                else if(screen.choices.dirty())panel.lake.save();
+                else panel.lake.adjust(1);
+                break;
             case Nav.GALLERY:panel.lake.guide();break;
             case Nav.EDIT:
                 screen.slot=p;go(Nav.PICK,0);break;
@@ -236,17 +298,19 @@ public final class Home extends Activity {
             case Nav.BRIDGE:
                 if(p==3){
                     if(!resolver.request(this))message("系统未响应主页请求。请按遥控器主页键测试。");
-                }else{
+                }else if(p==4){go(Nav.EXIT,0);}
+                else{
                     boolean ok=BridgeService.change(this,p);
                     syncBridge();
-                    if(p==4){
-                        go(Nav.HOME,0);
-                        if(!apps.sharp(this)&&!apps.myApps(this))message("已关闭两项。请通过电视设置进入「我的应用」。");
-                    }else if(!ok)message("主页监听未能启动，请关闭后重新开启。");
+                    if(!ok)message("主页监听未能启动，请关闭后重新开启。");
                 }
                 break;
+            case Nav.EXIT:
+                if(p==1){BridgeService.change(this,4);syncBridge();go(Nav.HOME,settingsReturn);openOriginal();}
+                else go(Nav.BRIDGE,4);
+                break;
             case Nav.PREFS:
-                if(p==0)go(Nav.BRIDGE,0);
+                if(p==0)startActivity(new Intent(this,Notices.class));
                 else if(p==1){detect();}
                 else if(p==2){screen.checking=true;size();nav.go(Nav.ALL,0);scan();}
                 else if(p==3){if(!apps.manage(this))message("请从电视设置进入「应用管理 → 我的应用」。");}
@@ -264,26 +328,45 @@ public final class Home extends Activity {
         }
         panel.invalidate();
     }
+    private void openOriginal(){
+        if(!apps.sharp(this)&&!apps.myApps(this))message("未找到夏普原厂桌面，请使用电视设置。");
+    }
+    private void returnToHome(int oldPosition){
+        Toolbar.Strip old=nav.strip;
+        nav.replace(ToolbarActivity.load(this,oldPosition>=nav.favorites));
+        go(Nav.HOME,nav.remap(old,oldPosition));
+    }
+    private void openSettings(){
+        settingsReturn=nav.pos;
+        screen.homeFocus=nav.pos<nav.favorites?nav.pos:nav.anchor;
+        go(Nav.SETTINGS,0);
+    }
     @Override public void onBackPressed(){
         BridgeService.cancelPending();
         switch(nav.page){
-            case Nav.DISPLAY:go(Nav.HOME,nav.favorites+5);break;
-            case Nav.GALLERY:go(Nav.HOME,galleryFocus);break;
-            case Nav.BRIDGE:go(Nav.PREFS,0);break;
+            case Nav.DISPLAY:
+                if(screen.choices.dirty())panel.lake.revert();
+                else go(Nav.SETTINGS,screen.choices.group);
+                break;
+            case Nav.SETTINGS:returnToHome(settingsReturn);break;
+            case Nav.EXIT:go(Nav.BRIDGE,4);break;
+            case Nav.GALLERY:returnToHome(galleryFocus);break;
+            case Nav.BRIDGE:go(Nav.SETTINGS,3);break;
             case Nav.CONFIRM:go(Nav.PREFS,4);break;
             case Nav.PICK:go(Nav.EDIT,screen.slot);break;
-            case Nav.PREFS:go(Nav.HOME,nav.favorites);break;
-            case Nav.ALL:if(screen.checking)go(Nav.PREFS,2);else go(Nav.HOME,nav.favorites+1);break;
-            case Nav.EDIT:go(Nav.HOME,nav.favorites+2);break;
+            case Nav.PREFS:go(Nav.SETTINGS,4);break;
+            case Nav.ALL:if(screen.checking)go(Nav.PREFS,2);
+                else returnToHome(nav.positionOf(Toolbar.APPS,0));break;
+            case Nav.EDIT:returnToHome(nav.positionOf(Toolbar.PINS,0));break;
             default:
-                if(nav.pos>=nav.favorites&&nav.favorites>0)go(Nav.HOME,0);
+                if(nav.pos>=nav.favorites&&nav.favorites>0)go(Nav.HOME,Math.min(nav.anchor,nav.favorites-1));
                 else if(getIntent().hasCategory(Intent.CATEGORY_HOME)||
                         getIntent().getBooleanExtra(BridgeService.VIA,false)||resolver.read().ours)go(Nav.HOME,0);
                 else finish();
         }
     }
     private void gallery(int focus){
-        galleryFocus=focus;BridgeService.cancelPending();go(Nav.GALLERY,0);
+        galleryFocus=focus;BridgeService.cancelPending();panel.lake.beginGallery();go(Nav.GALLERY,screen.classicScene?0:1);
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         if(e.getAction()==KeyEvent.ACTION_DOWN)applyTransfer();
@@ -295,6 +378,16 @@ public final class Home extends Activity {
             !hasWindowFocus()||timing.received!=timing.transfer.signal)return;
         InstantState pending=timing.transfer;
         timing.transfer=null;
+        // The selected activity opens only after the underlying Home owns input.
+        if(timing.page==Nav.ATLAS||timing.page==Nav.TOOLBAR){
+            interacted=true;
+            int late;
+            while((late=pending.take(android.os.SystemClock.elapsedRealtime()))>=0)
+                if(late==KeyEvent.KEYCODE_BACK||late==KeyEvent.KEYCODE_ESCAPE)return;
+            if(timing.page==Nav.ATLAS)FestivalUI.openAtlas(this);
+            else ToolbarActivity.open(this);
+            return;
+        }
         int key;
         while((key=pending.take(android.os.SystemClock.elapsedRealtime()))>=0){
             interacted=true;
@@ -308,27 +401,43 @@ public final class Home extends Activity {
     }
     @Override public boolean onKeyDown(int key,KeyEvent e){
         boolean first=e.getRepeatCount()==0;
-        if(nav.page==Nav.HOME&&key==KeyEvent.KEYCODE_DPAD_UP&&nav.pos<nav.favorites){
+        if(nav.page==Nav.HOME&&key==KeyEvent.KEYCODE_DPAD_DOWN){
+            if(first){screen.status="";panel.revealBar();}
+            return true;
+        }
+        if(nav.page==Nav.HOME&&key==KeyEvent.KEYCODE_DPAD_UP&&(nav.pos<nav.favorites||nav.favorites==0)){
             if(first)gallery(nav.pos);
             return true;
         }
         if(nav.page==Nav.GALLERY){
             if(key==KeyEvent.KEYCODE_DPAD_DOWN||key==KeyEvent.KEYCODE_DPAD_UP){
-                if(first)go(Nav.GALLERY,1-nav.pos);return true;
+                if(first){if(screen.offline)panel.lake.showGuide();else go(Nav.GALLERY,1-nav.pos);}return true;
             }
             if(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT){
-                if(first)panel.lake.guide();return true;
+                if(first)panel.lake.browse(key==KeyEvent.KEYCODE_DPAD_LEFT?-1:1);return true;
             }
         }
         if(nav.page==Nav.DISPLAY&&(key==KeyEvent.KEYCODE_DPAD_LEFT||key==KeyEvent.KEYCODE_DPAD_RIGHT)){
             if(first)panel.lake.adjust(key==KeyEvent.KEYCODE_DPAD_LEFT?-1:1);
             return true;
         }
+        if(nav.page==Nav.DISPLAY){
+            if(screen.choices.dirty()&&(key==KeyEvent.KEYCODE_DPAD_DOWN||key==KeyEvent.KEYCODE_DPAD_UP||key==KeyEvent.KEYCODE_MENU))return true;
+            screen.lastSaved="";
+        }
         switch(key){
             case KeyEvent.KEYCODE_MENU:
                 if(e.getRepeatCount()==0){
                     BridgeService.cancelPending();
-                    go(nav.page==Nav.BRIDGE?Nav.HOME:Nav.BRIDGE,0);
+                    if(nav.page==Nav.SETTINGS)onBackPressed();
+                    else if(nav.page==Nav.HOME)openSettings();
+                    else{
+                        if(nav.page==Nav.GALLERY)settingsReturn=galleryFocus;
+                        else if(nav.page==Nav.ALL&&!screen.checking)settingsReturn=nav.positionOf(Toolbar.APPS,0);
+                        else if(nav.page==Nav.EDIT||nav.page==Nav.PICK)settingsReturn=nav.positionOf(Toolbar.PINS,0);
+                        screen.homeFocus=settingsReturn<nav.favorites?settingsReturn:nav.anchor;
+                        go(Nav.SETTINGS,0);
+                    }
                 }
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:nav.move(-1,0);break;
@@ -344,6 +453,7 @@ public final class Home extends Activity {
     final class Panel extends CanvasPanel {
         Panel(){super(Home.this,Home.this.nav,Home.this.shelf,Home.this.icons);}
         @Override void pressed(){action();}
+        @Override void editBar(){BridgeService.cancelPending();ToolbarActivity.open(Home.this);}
         @Override void painted(){
             if(timing!=null&&timing.drawn<0&&resumed){
                 BridgeService.firstDraw(Home.this,timing);
